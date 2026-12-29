@@ -1,0 +1,4 @@
+node_modules/
+.env
+aria-call-log.json
+data/

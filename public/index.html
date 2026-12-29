@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aria — Aura Skincare Voice Agent</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1040px; margin: 1.5rem auto; padding: 0 1rem; background: #faf8f6; color: #1f1b18; }
+    .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; }
+    .panel { background: #fff; border: 1px solid #e5ddd4; border-radius: 12px; padding: 1rem; margin-bottom: 1rem; }
+    .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
+    label { display: flex; flex-direction: column; font-size: 0.82rem; gap: 0.25rem; }
+    select, input, textarea, button { padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid #d6cfc7; font-size: 0.9rem; }
+    button { cursor: pointer; background: #1f1b18; color: #fff; border: none; }
+    button.secondary { background: #e8e1d9; color: #1f1b18; }
+    .status { font-weight: 600; padding: 0.3rem 0.65rem; border-radius: 999px; background: #efe8df; display: inline-block; }
+    .error { background: #fde8e8; color: #8a1c1c; padding: 0.6rem 0.8rem; border-radius: 8px; margin-bottom: 0.75rem; display: none; }
+    .handoff { background: #fff4e5; border: 1px solid #f0c987; padding: 0.75rem; border-radius: 8px; margin-bottom: 0.75rem; display: none; }
+    #chat { min-height: 220px; max-height: 340px; overflow-y: auto; }
+    .msg { margin-bottom: 0.65rem; }
+    .meta { font-size: 0.75rem; color: #6e6257; }
+    .tool { font-size: 0.78rem; background: #f3ede6; padding: 0.3rem 0.55rem; border-radius: 6px; margin-top: 0.25rem; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; }
+    .kpi { background: #faf8f6; border: 1px solid #ece5dc; border-radius: 8px; padding: 0.6rem; }
+    pre { background: #181512; color: #f5efe8; padding: 0.75rem; border-radius: 8px; overflow-x: auto; font-size: 0.78rem; }
+  </style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0;">Aria — Aura Skincare Support</h1>
+      <div class="meta">Status: <span id="status" class="status">Idle</span></div>
+    </div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+      <button id="startCall">Start Call</button>
+      <button id="endCall" class="secondary">End Call &amp; Save</button>
+      <button id="resetSettings" class="secondary">Reset Defaults</button>
+    </div>
+  </div>
+
+  <div id="errorBanner" class="error"></div>
+
+  <div class="panel">
+    <div class="controls">
+      <label>Speed (<span id="rateVal">1.0</span>x)
+        <input id="rate" type="range" min="0.7" max="1.3" step="0.05" value="1" />
+      </label>
+      <label>Tone
+        <select id="tone">
+          <option value="Friendly">Friendly</option>
+          <option value="Formal">Formal</option>
+          <option value="Empathetic">Empathetic</option>
+        </select>
+      </label>
+      <label>Language
+        <select id="language">
+          <option value="Auto-detect">Auto-detect</option>
+          <option value="English">English</option>
+          <option value="Hindi">Hindi</option>
+          <option value="Hinglish">Hinglish</option>
+        </select>
+      </label>
+      <label>Reply length
+        <select id="replyLength">
+          <option value="Short">Short</option>
+          <option value="Detailed">Detailed</option>
+        </select>
+      </label>
+      <label>Voice
+        <div style="display:flex;gap:0.35rem;">
+          <select id="voiceSelect" style="flex:1;"></select>
+          <button id="previewVoice" class="secondary" type="button">Preview</button>
+        </div>
+      </label>
+      <label>Custom instructions (policy always wins)
+        <input id="customInstructions" placeholder="e.g., Mention 10% off above ₹999" />
+      </label>
+    </div>
+  </div>
+
+  <div id="handoffCard" class="handoff"></div>
+
+  <div class="grid2">
+    <div>
+      <div class="panel">
+        <div id="chat"></div>
+        <div style="display:flex;gap:0.5rem;margin-top:0.75rem;">
+          <input id="input" style="flex:1;" placeholder="Type or speak (e.g., Cancel ORD-103, last 4 digits 1177)..." />
+          <button id="send">Send</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3 style="margin-top:0;">Manager Dashboard (Option A)</h3>
+        <div class="kpis" id="kpis"></div>
+        <div class="meta" id="topReasons" style="margin-top:0.5rem;"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 style="margin:0;">Test Helper</h3>
+          <button id="resetDemo" class="secondary" type="button">Reset demo data</button>
+        </div>
+        <div id="ordersBox" class="meta" style="margin-top:0.5rem;"></div>
+      </div>
+      <div class="panel">
+        <h3 style="margin-top:0;">Call History (Persisted)</h3>
+        <div id="historyList"></div>
+      </div>
+    </div>
+  </div>
+
+  <pre id="recordBox">Structured call record will appear after End Call &amp; Save.</pre>
+
+  <script>
+    const STORAGE_KEY = "aria_controls_v1";
+    const statusEl = document.getElementById("status");
+    const errorEl = document.getElementById("errorBanner");
+    const chatEl = document.getElementById("chat");
+    const recordEl = document.getElementById("recordBox");
+    const handoffEl = document.getElementById("handoffCard");
+
+    let inCall = false;
+    let history = [];
+    let turns = [];
+    let toolsUsed = new Set();
+    let handoffData = null;
+    let silenceTimer = null;
+    let silenceChecked = false;
+    let voices = [];
+
+    function showError(msg) {
+      errorEl.textContent = msg;
+      errorEl.style.display = "block";
+    }
+    function clearError() { errorEl.style.display = "none"; }
+    function setStatus(s) { statusEl.textContent = s; }
+
+    function getControls() {
+      return {
+        rate: Number(document.getElementById("rate").value),
+        tone: document.getElementById("tone").value,
+        language: document.getElementById("language").value,
+        replyLength: document.getElementById("replyLength").value,
+        voiceName: document.getElementById("voiceSelect").value,
+        customInstructions: document.getElementById("customInstructions").value
+      };
+    }
+
+    function saveControls() {
+      const c = getControls();
+      document.getElementById("rateVal").textContent = c.rate.toFixed(2);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(c));
+    }
+
+    function loadControls() {
+      try {
+        const c = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        if (c.rate) document.getElementById("rate").value = c.rate;
+        if (c.tone) document.getElementById("tone").value = c.tone;
+        if (c.language) document.getElementById("language").value = c.language;
+        if (c.replyLength) document.getElementById("replyLength").value = c.replyLength;
+        if (typeof c.customInstructions === "string") document.getElementById("customInstructions").value = c.customInstructions;
+        document.getElementById("rateVal").textContent = Number(document.getElementById("rate").value).toFixed(2);
+      } catch {}
+    }
+
+    function populateVoices() {
+      voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+      const sel = document.getElementById("voiceSelect");
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}").voiceName;
+      sel.innerHTML = "";
+      const picks = voices.slice(0, 8);
+      if (!picks.length) {
+        sel.innerHTML = `<option value="">System Default</option>`;
+        return;
+      }
+      for (const v of picks) {
+        const opt = document.createElement("option");
+        opt.value = v.name;
+        opt.textContent = `${v.name} (${v.lang})`;
+        if (v.name === saved) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    function speak(text, isPreview = false) {
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const c = getControls();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = c.rate;
+      const langMap = { English: "en-IN", Hindi: "hi-IN", Hinglish: "hi-IN", "Auto-detect": "en-IN" };
+      utter.lang = langMap[c.language] || "en-IN";
+      const chosen = voices.find((v) => v.name === c.voiceName) || voices.find((v) => v.lang.toLowerCase().startsWith("hi"));
+      if (chosen) utter.voice = chosen;
+      utter.onstart = () => { if (!isPreview) setStatus("Speaking"); };
+      utter.onend = () => { if (inCall && !isPreview) startListening(); else setStatus("Idle"); };
+      window.speechSynthesis.speak(utter);
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const rec = SpeechRec ? new SpeechRec() : null;
+    if (rec) {
+      rec.interimResults = false;
+      rec.onresult = (e) => sendMessage(e.results[0][0].transcript);
+      rec.onerror = (e) => {
+        if (e.error === "not-allowed") showError("Microphone permission blocked. Use text box or enable mic.");
+      };
+    }
+
+    function resetSilenceTimer() {
+      clearTimeout(silenceTimer);
+      if (!inCall) return;
+      silenceTimer = setTimeout(async () => {
+        if (!silenceChecked) {
+          silenceChecked = true;
+          addTurn("aria", "Are you still there? Let me know if you need help with an order.", 0);
+          speak("Are you still there?");
+        } else {
+          await endCall();
+        }
+      }, 18000);
+    }
+
+    function startListening() {
+      clearTimeout(silenceTimer);
+      resetSilenceTimer();
+      if (!inCall || !rec) { setStatus(inCall ? "Listening (Text)" : "Idle"); return; }
+      setStatus("Listening");
+      try { rec.start(); } catch {}
+    }
+
+    function addTurn(role, text, ms = null, toolCalls = []) {
+      const div = document.createElement("div");
+      div.className = "msg";
+      const ts = new Date().toLocaleTimeString();
+      div.innerHTML = `<div><strong>${role === "user" ? "You" : "Aria"}:</strong> ${text}</div>
+        <div class="meta">${ts}${ms !== null && role === "aria" ? ` • ${ms}ms` : ""}</div>`;
+      for (const tc of toolCalls) {
+        toolsUsed.add(tc.name);
+        const t = document.createElement("div");
+        t.className = "tool";
+        t.textContent = `${tc.name}(${JSON.stringify(tc.args)}) -> ${JSON.stringify(tc.result)}`;
+        div.appendChild(t);
+      }
+      chatEl.appendChild(div);
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }
+
+    async function sendMessage(text) {
+      const trimmed = (text || "").trim();
+      if (!trimmed) return;
+      window.speechSynthesis?.cancel(); // barge-in interruption
+      silenceChecked = false;
+      clearError();
+      document.getElementById("input").value = "";
+      addTurn("user", trimmed);
+      setStatus("Thinking");
+
+      const t0 = performance.now();
+      const c = getControls();
+      try {
+        const resp = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: trimmed, history, controls: c })
+        });
+        const data = await resp.json();
+        const elapsed = Math.round(performance.now() - t0);
+        if (!resp.ok) { showError(data.error || "Provider error"); setStatus("Idle"); return; }
+
+        const reply = data.reply || "No response.";
+        const toolCalls = data.toolCalls || [];
+        history.push({ role: "user", parts: [{ text: trimmed }] }, { role: "model", parts: [{ text: reply }] });
+        turns.push({ timestamp: new Date().toISOString(), user: trimmed, reply, response_ms: elapsed, toolCalls });
+
+        if (data.handoff) {
+          handoffData = data.handoff;
+          handoffEl.style.display = "block";
+          handoffEl.innerHTML = `<strong>Human Handoff:</strong> ${handoffData.customer} (${handoffData.orderId}) — ${handoffData.reason}<br><span class="meta">${handoffData.summary}</span>`;
+        }
+        if (data.orders) renderOrders(data.orders);
+
+        addTurn("aria", reply, elapsed, toolCalls);
+        speak(reply);
+      } catch (err) {
+        showError("Network/provider failure: " + err.message);
+        setStatus("Idle");
+      }
+    }
+
+    async function endCall() {
+      inCall = false;
+      clearTimeout(silenceTimer);
+      window.speechSynthesis?.cancel();
+      try { rec?.stop(); } catch {}
+      setStatus("Idle");
+      if (!turns.length) return;
+
+      const c = getControls();
+      const firstOrder = turns.flatMap((t) => t.toolCalls).map((tc) => tc.args?.orderId).find(Boolean) || null;
+      const payload = {
+        customer_intent: toolsUsed.has("cancel_order") ? "CANCEL_ORDER" : (handoffData ? "HUMAN_HANDOFF" : "ORDER_INQUIRY"),
+        order_id: firstOrder,
+        customer_verified: toolsUsed.has("get_order_details"),
+        resolution_status: handoffData ? "FOLLOW_UP" : "RESOLVED",
+        tools_used: [...toolsUsed],
+        handed_off_to_human: Boolean(handoffData),
+        language: c.language,
+        customer_sentiment: "NEUTRAL",
+        voice_settings: { speed: c.rate, tone: c.tone, reply_length: c.replyLength },
+        call_summary: turns[turns.length - 1].reply.slice(0, 160),
+        transcript: turns
+      };
+
+      const saved = await (await fetch("/api/calls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      })).json();
+
+      recordEl.textContent = JSON.stringify(saved, null, 2);
+      turns = []; history = []; toolsUsed.clear(); handoffData = null;
+      await refreshCalls();
+    }
+
+    function renderOrders(list) {
+      document.getElementById("ordersBox").innerHTML = list.map((o) =>
+        `<div><strong>${o.orderId}</strong> • ${o.customer} (last4: <code>${o.phoneLast4}</code>) • <em>${o.status}</em></div>`
+      ).join("");
+    }
+
+    async function refreshCalls() {
+      const list = await (await fetch("/api/calls")).json();
+      const total = list.length;
+      const resolved = list.filter((c) => c.resolution_status === "RESOLVED").length;
+      const followUps = list.filter((c) => c.handed_off_to_human).length;
+      const counts = {};
+      for (const c of list) counts[c.customer_intent] = (counts[c.customer_intent] || 0) + 1;
+      const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} (${v})`).join(", ") || "None";
+
+      document.getElementById("kpis").innerHTML = `
+        <div class="kpi"><div class="meta">Calls</div><strong>${total}</strong></div>
+        <div class="kpi"><div class="meta">Resolved</div><strong>${total ? Math.round((resolved / total) * 100) : 0}%</strong></div>
+        <div class="kpi"><div class="meta">Follow-ups</div><strong>${followUps}</strong></div>
+        <div class="kpi"><div class="meta">Avg Latency</div><strong>${total ? Math.round(list.flatMap((c) => c.transcript || []).reduce((a, b) => a + (b.response_ms || 0), 0) / Math.max(1, list.flatMap((c) => c.transcript || []).length)) : 0}ms</strong></div>
+      `;
+      document.getElementById("topReasons").textContent = `Top reasons: ${top}`;
+
+      const histEl = document.getElementById("historyList");
+      histEl.innerHTML = "";
+      for (const item of list) {
+        const btn = document.createElement("button");
+        btn.className = "secondary";
+        btn.style.cssText = "display:block;width:100%;text-align:left;margin-bottom:0.35rem;";
+        btn.textContent = `${item.call_id} — ${item.customer_intent} (${item.resolution_status})`;
+        btn.onclick = () => { recordEl.textContent = JSON.stringify(item, null, 2); };
+        histEl.appendChild(btn);
+      }
+    }
+
+    document.getElementById("startCall").onclick = () => {
+      inCall = true; silenceChecked = false; handoffEl.style.display = "none"; clearError();
+      addTurn("aria", "Hi, I'm Aria from Aura Skincare. How can I help with your order today?", 0);
+      speak("Hi, I'm Aria from Aura Skincare. How can I help with your order today?");
+    };
+    document.getElementById("endCall").onclick = endCall;
+    document.getElementById("send").onclick = () => sendMessage(document.getElementById("input").value);
+    document.getElementById("input").addEventListener("
