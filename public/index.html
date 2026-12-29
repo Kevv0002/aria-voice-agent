@@ -252,7 +252,7 @@
     async function sendMessage(text) {
       const trimmed = (text || "").trim();
       if (!trimmed) return;
-      window.speechSynthesis?.cancel(); // barge-in interruption
+      window.speechSynthesis?.cancel();
       silenceChecked = false;
       clearError();
       document.getElementById("input").value = "";
@@ -368,4 +368,61 @@
     };
     document.getElementById("endCall").onclick = endCall;
     document.getElementById("send").onclick = () => sendMessage(document.getElementById("input").value);
-    document.getElementById("input").addEventListener("
+    document.getElementById("input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendMessage(e.target.value);
+    });
+
+    document.getElementById("previewVoice").onclick = () => {
+      const c = getControls();
+      const sample = c.language === "Hindi"
+        ? "नमस्ते, मैं आरा हूँ, ऑरा स्किनकेयर से।"
+        : "Hi, I'm Aria from Aura Skincare.";
+      speak(sample, true);
+    };
+
+    document.getElementById("resetSettings").onclick = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      document.getElementById("rate").value = "1";
+      document.getElementById("tone").value = "Friendly";
+      document.getElementById("language").value = "Auto-detect";
+      document.getElementById("replyLength").value = "Short";
+      document.getElementById("customInstructions").value = "";
+      saveControls();
+      populateVoices();
+    };
+
+    document.getElementById("resetDemo").onclick = async () => {
+      clearError();
+      const resp = await fetch("/api/reset", { method: "POST" });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        showError(data.error || "Failed to reset demo data");
+        return;
+      }
+      if (data.orders) renderOrders(data.orders);
+      await refreshCalls();
+    };
+
+    for (const id of ["rate", "tone", "language", "replyLength", "voiceSelect", "customInstructions"]) {
+      document.getElementById(id).addEventListener("input", saveControls);
+      document.getElementById(id).addEventListener("change", saveControls);
+    }
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.onvoiceschanged = populateVoices;
+    }
+
+    async function init() {
+      loadControls();
+      populateVoices();
+      try {
+        const ordersResp = await fetch("/api/orders");
+        if (ordersResp.ok) renderOrders(await ordersResp.json());
+      } catch {}
+      await refreshCalls();
+    }
+
+    init();
+  </script>
+</body>
+</html>
