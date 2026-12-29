@@ -218,20 +218,42 @@
       }
     }
 
+    function pickVoiceForLanguage(language, savedVoiceName) {
+      const targetLang = LANG_LOCALE_MAP[language] || "en-IN";
+      const prefix = targetLang.split("-")[0].toLowerCase();
+      const savedVoice = voices.find((v) => v.name === savedVoiceName);
+
+      // For explicit non-English languages, never let a saved en-IN voice hijack TTS.
+      if (language !== "Auto-detect" && language !== "English") {
+        if (savedVoice && savedVoice.lang.toLowerCase().startsWith(prefix)) return savedVoice;
+        return (
+          voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ||
+          null
+        );
+      }
+
+      if (savedVoice) return savedVoice;
+      return (
+        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ||
+        null
+      );
+    }
+
     function speak(text, isPreview = false) {
       if (!("speechSynthesis" in window)) return;
       window.speechSynthesis.cancel();
       const c = getControls();
       const utter = new SpeechSynthesisUtterance(text);
       utter.rate = c.rate;
+
       const targetLang = LANG_LOCALE_MAP[c.language] || "en-IN";
       utter.lang = targetLang;
-      const prefix = targetLang.split("-")[0].toLowerCase();
-      const chosen =
-        voices.find((v) => v.name === c.voiceName) ||
-        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+
+      const chosen = pickVoiceForLanguage(c.language, c.voiceName);
       if (chosen) utter.voice = chosen;
+
       utter.onstart = () => { if (!isPreview) setStatus("Speaking"); };
       utter.onend = () => { if (inCall && !isPreview) startListening(); else setStatus("Idle"); };
       window.speechSynthesis.speak(utter);
