@@ -82,6 +82,31 @@ function cancelOrder(orderId, phoneLast4) {
   return { ok: true, order };
 }
 
+function normalizePart(part) {
+  if (!part || typeof part !== "object") return part;
+  const copy = { ...part };
+  if (copy.thought_signature && !copy.thoughtSignature) {
+    copy.thoughtSignature = copy.thought_signature;
+  }
+  if (copy.functionCall && typeof copy.functionCall === "object") {
+    copy.functionCall = { ...copy.functionCall };
+    if (copy.functionCall.thought_signature && !copy.thoughtSignature) {
+      copy.thoughtSignature = copy.functionCall.thought_signature;
+    }
+    delete copy.functionCall.thought_signature;
+  }
+  return copy;
+}
+
+function normalizeContents(rawContents) {
+  return (Array.isArray(rawContents) ? rawContents : [])
+    .filter((m) => m && (m.role === "user" || m.role === "model") && Array.isArray(m.parts))
+    .map((m) => ({
+      role: m.role,
+      parts: m.parts.map(normalizePart)
+    }));
+}
+
 const tools = [
   {
     functionDeclarations: [
@@ -202,9 +227,7 @@ app.post("/api/chat", async (req, res) => {
     ].filter(Boolean).join("\n");
 
     const prior = Array.isArray(req.body?.history) ? req.body.history : [];
-    const contents = prior
-      .filter((m) => m && (m.role === "user" || m.role === "model") && Array.isArray(m.parts))
-      .map((m) => ({ role: m.role, parts: m.parts }));
+    const contents = normalizeContents(prior);
 
     while (contents.length > 0 && contents[contents.length - 1].role === "model") {
       contents.pop();
@@ -213,37 +236,53 @@ app.post("/api/chat", async (req, res) => {
 
     const toolCalls = [];
     let handoff = null;
+    let parts = [];
 
-    let response = await callGemini(contents, systemInstruction);
-    let parts = response?.candidates?.[0]?.content?.parts || [];
-    const fnPart = parts.find((p) => p.functionCall);
+    for (let step = 0; step < 5; step++) {
+      const response = await callGemini(contents, systemInstruction);
+      const candidate = response?.candidates?.[0];
+      const modelContent = candidate?.content;
+      parts = Array.isArray(modelContent?.parts) ? modelContent.parts.map(normalizePart) : [];
 
-    if (fnPart) {
-      const { name, args = {} } = fnPart.functionCall;
-      let result;
-      if (name === "get_order_details") {
-        result = getOrderDetails(args.orderId, args.phoneLast4);
-      } else if (name === "cancel_order") {
-        result = cancelOrder(args.orderId, args.phoneLast4);
-      } else if (name === "transfer_to_human") {
-        const ord = orders.find((o) => o.orderId.toUpperCase() === String(args.orderId || "").toUpperCase());
-        handoff = {
-          customer: ord?.customer || "Customer",
-          orderId: args.orderId || "N/A",
-          reason: args.reason || "Human handoff requested",
-          summary: args.summary || message
-        };
-        result = { ok: true, handoff };
-      } else {
-        result = { ok: false, error: `Unknown tool: ${name}` };
+      const fnParts = parts.filter((p) => p.functionCall);
+      if (fnParts.length === 0) break;
+
+      // Preserve the exact model turn (including thoughtSignature on the functionCall part)
+      contents.push({
+        role: modelContent?.role || "model",
+        parts
+      });
+
+      const responseParts = [];
+      for (const fnPart of fnParts) {
+        const { name, args = {} } = fnPart.functionCall;
+        let result;
+        if (name === "get_order_details") {
+          result = getOrderDetails(args.orderId, args.phoneLast4);
+        } else if (name === "cancel_order") {
+          result = cancelOrder(args.orderId, args.phoneLast4);
+        } else if (name === "transfer_to_human") {
+          const ord = orders.find(
+            (o) => o.orderId.toUpperCase() === String(args.orderId || "").toUpperCase()
+          );
+          handoff = {
+            customer: ord?.customer || "Customer",
+            orderId: args.orderId || "N/A",
+            reason: args.reason || "Human handoff requested",
+            summary: args.summary || message
+          };
+          result = { ok: true, handoff };
+        } else {
+          result = { ok: false, error: `Unknown tool: ${name}` };
+        }
+
+        toolCalls.push({ name, args, result });
+        responseParts.push({
+          functionResponse: { name, response: result }
+        });
       }
 
-      toolCalls.push({ name, args, result });
-      contents.push({ role: "model", parts: [{ functionCall: fnPart.functionCall }] });
-      contents.push({ role: "user", parts: [{ functionResponse: { name, response: result } }] });
-
-      response = await callGemini(contents, systemInstruction);
-      parts = response?.candidates?.[0]?.content?.parts || [];
+      contents.push({ role: "user", parts: responseParts });
     }
 
     const reply = parts.map((p) => p.text).filter(Boolean).join("\n").trim() || "No response text returned.";
