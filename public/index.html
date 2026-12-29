@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Aria — Aura Skincare Voice Agent</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 1040px; margin: 1.5rem auto; padding: 0 1rem; background: #faf8f6; color: #1f1b18; }
+    body { font-family: system-ui, sans-serif; max-width: 1080px; margin: 1.5rem auto; padding: 0 1rem; background: #faf8f6; color: #1f1b18; }
     .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; }
     .panel { background: #fff; border: 1px solid #e5ddd4; border-radius: 12px; padding: 1rem; margin-bottom: 1rem; }
     .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
@@ -23,6 +23,7 @@
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; }
     .kpi { background: #faf8f6; border: 1px solid #ece5dc; border-radius: 8px; padding: 0.6rem; }
     pre { background: #181512; color: #f5efe8; padding: 0.75rem; border-radius: 8px; overflow-x: auto; font-size: 0.78rem; }
+    @media (max-width: 820px) { .grid2, .controls, .kpis { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -42,7 +43,7 @@
 
   <div class="panel">
     <div class="controls">
-      <label>Speed (<span id="rateVal">1.0</span>x)
+      <label>Speed (<span id="rateVal">1.00</span>x)
         <input id="rate" type="range" min="0.7" max="1.3" step="0.05" value="1" />
       </label>
       <label>Tone
@@ -58,6 +59,9 @@
           <option value="English">English</option>
           <option value="Hindi">Hindi</option>
           <option value="Hinglish">Hinglish</option>
+          <option value="Marathi">Marathi</option>
+          <option value="Spanish">Spanish</option>
+          <option value="Gujarati">Gujarati</option>
         </select>
       </label>
       <label>Reply length
@@ -121,6 +125,35 @@
     const recordEl = document.getElementById("recordBox");
     const handoffEl = document.getElementById("handoffCard");
 
+    const LANG_LOCALE_MAP = {
+      "Auto-detect": "en-IN",
+      English: "en-IN",
+      Hindi: "hi-IN",
+      Hinglish: "hi-IN",
+      Marathi: "mr-IN",
+      Spanish: "es-ES",
+      Gujarati: "gu-IN"
+    };
+
+    const PREVIEW_SAMPLES = {
+      "Auto-detect": "Hi, I'm Aria from Aura Skincare.",
+      English: "Hi, I'm Aria from Aura Skincare.",
+      Hindi: "नमस्ते, मैं आरा हूँ, ऑरा स्किनकेयर से।",
+      Hinglish: "Hi, main Aria hoon Aura Skincare se.",
+      Marathi: "नमस्कार, मी आरा आहे, ऑरा स्किनकेअरमधून.",
+      Spanish: "Hola, soy Aria de Aura Skincare.",
+      Gujarati: "નમસ્તે, હું આરા છું, ઓરા સ્કિનકેરમાંથી."
+    };
+
+    const FALLBACK_ORDERS = [
+      { orderId: "ORD-101", customer: "Priya Sharma", phoneLast4: "4321", status: "Out for Delivery" },
+      { orderId: "ORD-102", customer: "Rahul Verma", phoneLast4: "8890", status: "Delivered" },
+      { orderId: "ORD-103", customer: "Ananya Patel", phoneLast4: "1177", status: "Processing" },
+      { orderId: "ORD-104", customer: "Karan Mehta", phoneLast4: "5602", status: "Delivered" },
+      { orderId: "ORD-105", customer: "Sneha Iyer", phoneLast4: "7345", status: "Shipped" },
+      { orderId: "ORD-106", customer: "Imran Khan", phoneLast4: "2468", status: "Delivered" }
+    ];
+
     let inCall = false;
     let history = [];
     let turns = [];
@@ -159,7 +192,7 @@
         const c = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
         if (c.rate) document.getElementById("rate").value = c.rate;
         if (c.tone) document.getElementById("tone").value = c.tone;
-        if (c.language) document.getElementById("language").value = c.language;
+        if (c.language && PREVIEW_SAMPLES[c.language]) document.getElementById("language").value = c.language;
         if (c.replyLength) document.getElementById("replyLength").value = c.replyLength;
         if (typeof c.customInstructions === "string") document.getElementById("customInstructions").value = c.customInstructions;
         document.getElementById("rateVal").textContent = Number(document.getElementById("rate").value).toFixed(2);
@@ -169,14 +202,14 @@
     function populateVoices() {
       voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
       const sel = document.getElementById("voiceSelect");
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}").voiceName;
+      let saved = "";
+      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}").voiceName || ""; } catch {}
       sel.innerHTML = "";
-      const picks = voices.slice(0, 8);
-      if (!picks.length) {
+      if (!voices.length) {
         sel.innerHTML = `<option value="">System Default</option>`;
         return;
       }
-      for (const v of picks) {
+      for (const v of voices) {
         const opt = document.createElement("option");
         opt.value = v.name;
         opt.textContent = `${v.name} (${v.lang})`;
@@ -191,9 +224,13 @@
       const c = getControls();
       const utter = new SpeechSynthesisUtterance(text);
       utter.rate = c.rate;
-      const langMap = { English: "en-IN", Hindi: "hi-IN", Hinglish: "hi-IN", "Auto-detect": "en-IN" };
-      utter.lang = langMap[c.language] || "en-IN";
-      const chosen = voices.find((v) => v.name === c.voiceName) || voices.find((v) => v.lang.toLowerCase().startsWith("hi"));
+      const targetLang = LANG_LOCALE_MAP[c.language] || "en-IN";
+      utter.lang = targetLang;
+      const prefix = targetLang.split("-")[0].toLowerCase();
+      const chosen =
+        voices.find((v) => v.name === c.voiceName) ||
+        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
       if (chosen) utter.voice = chosen;
       utter.onstart = () => { if (!isPreview) setStatus("Speaking"); };
       utter.onend = () => { if (inCall && !isPreview) startListening(); else setStatus("Idle"); };
@@ -228,6 +265,7 @@
       clearTimeout(silenceTimer);
       resetSilenceTimer();
       if (!inCall || !rec) { setStatus(inCall ? "Listening (Text)" : "Idle"); return; }
+      rec.lang = LANG_LOCALE_MAP[getControls().language] || "en-IN";
       setStatus("Listening");
       try { rec.start(); } catch {}
     }
@@ -374,10 +412,7 @@
 
     document.getElementById("previewVoice").onclick = () => {
       const c = getControls();
-      const sample = c.language === "Hindi"
-        ? "नमस्ते, मैं आरा हूँ, ऑरा स्किनकेयर से।"
-        : "Hi, I'm Aria from Aura Skincare.";
-      speak(sample, true);
+      speak(PREVIEW_SAMPLES[c.language] || PREVIEW_SAMPLES.English, true);
     };
 
     document.getElementById("resetSettings").onclick = () => {
@@ -399,7 +434,7 @@
         showError(data.error || "Failed to reset demo data");
         return;
       }
-      if (data.orders) renderOrders(data.orders);
+      renderOrders(data.orders || FALLBACK_ORDERS);
       await refreshCalls();
     };
 
@@ -415,6 +450,7 @@
     async function init() {
       loadControls();
       populateVoices();
+      renderOrders(FALLBACK_ORDERS);
       try {
         const ordersResp = await fetch("/api/orders");
         if (ordersResp.ok) renderOrders(await ordersResp.json());
